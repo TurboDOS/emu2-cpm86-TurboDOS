@@ -67,7 +67,7 @@ Options (should be placed *before* the DOS or CP/M‑86 program name):
 | `‑s`&nbsp;`<file>` | Specify a keyboard script file (to automatically inject keystrokes). |
 | `‑d`&nbsp;`<ms>` | Delay `<ms>` between each keyboard script character. Default is 1ms; use `0` to send as fast as possible. |
 | `‑i`&nbsp;`<ms>` | Delay `<ms>` before sending any keyboard script characters. |
-| `‑i`&nbsp;`<ms>` | Delay keyboard script by `<ms>` after each newline. |
+| `‑l`&nbsp;`<ms>` | Delay keyboard script by `<ms>` after each newline. |
 | `‑P`&nbsp;`<byte>` | Fill CP/M‑86 memory with `<byte>` before loading (same as `EMU2_CPM_POISON=<byte>`). |
 | `‑D` | Fill CP/M‑86 memory with `0xFF` before loading (same as `EMU2_CPM_DIRTY`). |
 
@@ -134,7 +134,16 @@ env EMU2_DEBUG="dos" EMU2_DEBUG_NAME="trace" emu2 myprog.cmd
 | `EMU2_CPM_VT52` | Native CP/M‑86 programs drive the console as a DOS‑Plus (CP/M‑86 4.1) terminal. `emu2` interprets the console control sequences: VT52 cursor/erase codes, DRI colour codes (`ESC b`/`ESC c`), and ANSI/VT100 codes.<br><br>It applies them to the emulated PC screen, or, for programs that never touch the BIOS video and so talk straight to the host terminal, translates them to the ANSI your terminal understands.<br><br>On by default; set to `0`/`off`/`no` to disable. No effect on DOS. |
 | `EMU2_RAMDUMP` | Path of a file to write the full 1 MB guest RAM image on exit.  The file is written as a flat binary (offset `0` = physical address `0x00000`).<br><br>Useful for post‑mortem inspection after a crash: load into a hex editor or disassembler and inspect the stack, BSS, and heap at the moment the program ended.<br><br>Has no effect on program behaviour; the dump is always written regardless of whether the program exits cleanly or crashes. |
 | `EMU2_CPM_POISON` | Fill CP/M‑86 memory with byte specified before loading (for debugging). |
-| `EMU2_CPM_DIRY` | Fill CP/M‑86 memory with `0xFF` before loading (for debugging). |
+| `EMU2_CPM_DIRTY` | Fill CP/M‑86 memory with `0xFF` before loading (for debugging). |
+| `EMU2_TDOS_*` | TurboDOS settings (`EMU2_TDOS_SERIAL`, `EMU2_TDOS_TICK`, `EMU2_TDOS_COMPAT`); see [TURBODOS.md](TURBODOS.md). |
+| `EMU2_CPM_LIST` | Where CP/M‑86 and TurboDOS printer (list device) output goes.<br><br>Unset or empty: discarded (default). `-`: the emulator's standard error. `\|command`: each print job is piped to a host command, e.g. `\|lpr`. Anything else: appended to that host file.<br><br>A print job ends when the program exits, or on C‑function 159 or T‑function 28. |
+
+## TurboDOS 8086 support
+
+Native TurboDOS 8086 programs run like any CP/M‑86 `.CMD` program, including
+TASM, PACKAGE and TLINK for generating a new TurboDOS system.  See
+[TURBODOS.md](TURBODOS.md) for the supported T‑functions and C‑functions, file
+attributes, FIFO files, system generation and limitations.
 
 ## Notes
 
