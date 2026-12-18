@@ -1,6 +1,6 @@
 # emu2‑cpm86-TurboDOS 8086
 
-A simple text‑mode **x86**, **DOS**, **CP/M‑86** and **TurbDOS 8086** emulator for
+A simple text‑mode **x86**, **DOS**, **CP/M‑86** and **TurboDOS 8086** emulator for
 UNIX‑like systems.
 
 ## Overview
