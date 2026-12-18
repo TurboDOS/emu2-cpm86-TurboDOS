@@ -169,7 +169,12 @@ NORETURN void print_usage(void)
 "                      (default 10000).\n"
              "  %-18s  Sleep time (in microseconds) for the kbhit throttle delay\n"
 "                      (default 10000).\n"
-             "  %-18s  CPU model: 8088, 8086, 80186, or 80286 (default: 80286).\n",
+             "  %-18s  CPU model: 8088, 8086, 80186, or 80286 (default: 80286).\n"
+             "  %-18s  CP/M-86 printer output: unset = discard, '-' = stderr,\n"
+"                      '|cmd' = pipe each print job to cmd, else append to file.\n"
+             "  %-18s  TurboDOS serial number 'origin/unit' (T-fcn 12, C-fcn 107).\n"
+             "  %-18s  TurboDOS system tick rate in Hz (default 60).\n"
+             "  %-18s  TurboDOS default compatibility flags (T-fcn 13).\n",
            prog_name,
            ENV_DBG_NAME,
            ENV_DBG_OPT,
@@ -198,7 +203,11 @@ NORETURN void print_usage(void)
            EMU2_KBHIT_CALLS,
            EMU2_KBHIT_TIME,
            EMU2_KBHIT_SLEEP,
-           ENV_CPU);
+           ENV_CPU,
+           "EMU2_CPM_LIST",
+           "EMU2_TDOS_SERIAL",
+           "EMU2_TDOS_TICK",
+           "EMU2_TDOS_COMPAT");
     exit(EXIT_SUCCESS);
 }
 

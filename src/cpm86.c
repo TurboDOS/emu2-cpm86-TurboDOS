@@ -1,6 +1,8 @@
 #define _GNU_SOURCE
 
 #include "cpm86.h"
+#include "cpm86_int.h"
+#include "tdos86.h"
 #include "dbg.h"
 #include "dos.h"
 #include "env.h"
@@ -359,6 +361,37 @@ static void cpm_select_disk(int drive)
     cpm_dir_blocks = g->dir_blocks;
     cpm_drm = g->drm;
     cpm_cur_drive = drive;
+}
+
+// --- Interface for the TurboDOS T-functions (cpm86_int.h) -----------------
+void cpm86_get_dma(uint16_t *seg, uint16_t *off)
+{
+    *seg = cpm_dma_seg;
+    *off = cpm_dma_off;
+}
+
+int cpm86_disk_info(int drive, unsigned *blk_size, unsigned *total, unsigned *dir_blocks,
+                    unsigned *free_blocks)
+{
+    if(drive < 0 || drive >= 26)
+        return -1;
+    if(!cpm_geo[drive].ready)
+        cpm_compute_geo(drive);
+    struct cpm_geo *g = &cpm_geo[drive];
+    unsigned long used = g->dir_blocks + cpm_scan_dir(get_base_path(drive), g->blk_size);
+    unsigned nblocks = g->dsm + 1;
+    if(used > nblocks)
+        used = nblocks;
+    *blk_size = g->blk_size;
+    *total = nblocks;
+    *dir_blocks = g->dir_blocks;
+    *free_blocks = nblocks - (unsigned)used;
+    return 0;
+}
+
+int cpm86_cur_drive(void)
+{
+    return dos_get_default_drive();
 }
 
 // ---------------------------------------------------------------------------
@@ -763,7 +796,12 @@ int cpm86_load_cmd(FILE *f, const char *cmdline)
         memory[bp + (o) + 5] = mflag;                                              \
     } while(0)
     CPM_GDESC(0x00, (uint32_t)code_par << 4, cpm_code_seg); // code group
-    CPM_GDESC(0x06, sp_top, cpm_data_seg);                  // data group (len = SP top)
+    // A full 64K data group is reported as 0xFFFF, the last valid offset, as
+    // TurboDOS does: the 24-bit length 0x10000 does not fit the 16-bit word that
+    // runtimes read, and TurboDOS C runtimes (TASM, TLINK, PACKAGE) build their
+    // heap free list ending at word [6]-3, which must be 4-byte aligned.  With
+    // the old 0xFFF0 their malloc() walked a broken list forever.
+    CPM_GDESC(0x06, (data_par >= 0x1000) ? 0xFFFF : sp_top, cpm_data_seg);
     CPM_GDESC(0x0C, (uint32_t)extra_par << 4, extra_seg);   // extra group (0 if none)
     CPM_GDESC(0x12, (uint32_t)stack_par << 4, stack_seg);   // stack group (0 if none)
     CPM_GDESC(0x18, (uint32_t)aux_par[0] << 4, aux_seg[0]); // aux group 1
@@ -777,9 +815,14 @@ int cpm86_load_cmd(FILE *f, const char *cmdline)
     // the command name) so parsers that expect that format work.
     char tail[130];
     unsigned tl = 0;
-    if(cmdline && *cmdline)
-        tail[tl++] = ' '; 
-    for(const char *s = cmdline ? cmdline : ""; *s && tl < 0x7F; s++)
+    // An empty command line gives an empty tail (length 0), as the CP/M and
+    // TurboDOS CCPs do: TurboDOS DATE, for one, treats any tail as "SET".
+    const char *cl = cmdline ? cmdline : "";
+    while(*cl == ' ' || *cl == '\t')
+        cl++;
+    if(*cl)
+        tail[tl++] = ' ';
+    for(const char *s = cl; *s && tl < 0x7F; s++)
     {
         char c = *s;
         if(c >= 'a' && c <= 'z')
@@ -853,6 +896,14 @@ int cpm86_load_cmd(FILE *f, const char *cmdline)
           model_8080 ? "8080" : "small");
     cpm_init_version();
     cpm86_active = 1;
+    {
+        static int tdos_hooked;
+        if(!tdos_hooked)
+        {
+            atexit(tdos_program_end);
+            tdos_hooked = 1;
+        }
+    }
     cpm_extra_seg = extra_seg;
     cpm_stack_seg = stack_seg;
     return 1;
@@ -878,6 +929,35 @@ static unsigned bdos_via_dos(unsigned ah)
     cpuSetAX((cpuGetAX() & 0x00FF) | (ah << 8));
     intr21();
     return cpuGetAX() & 0xFF;
+}
+
+unsigned cpm86_bdos_via_dos(unsigned ah)
+{
+    return bdos_via_dos(ah);
+}
+
+// State for the TurboDOS / MP/M C-functions that only store a setting.
+static uint8_t cpm_iobyte;             // C-fcn 7/8
+static uint8_t cpm_str_delim = '$';    // C-fcn 110 (used by C-fcn 9)
+static uint16_t cpm_retcode;           // C-fcn 108
+static uint8_t cpm_multisec = 1;       // C-fcn 44
+
+// Write `len` bytes at seg:off to the console (to_list = 0) or list device.
+static void cpm_out_block(uint32_t addr, unsigned len, int to_list)
+{
+    unsigned sdx = cpuGetDX();
+    for(unsigned i = 0; i < len; i++)
+    {
+        uint8_t c = memory[(addr + i) & 0xFFFFF];
+        if(to_list)
+            tdos_list_putc(c);
+        else
+        {
+            cpuSetDX(c);
+            bdos_via_dos(0x02);
+        }
+    }
+    cpuSetDX(sdx);
 }
 
 // CP/M read returns 0 even for a partial final record (the byte count lives in
@@ -972,6 +1052,48 @@ static void cpm_emit_extent(uint32_t dta)
 // expect a directory entry (user# at +0, name at +1..11, EX/S1/S2/RC at +12..15,
 // allocation map at +16..31).  We reformat that into one or more extents and
 // return directory code 0 (entry at DTA+0), or 0xFF at end of directory.
+// TurboDOS attributes (f1-f4, t2, t3) of the host file an FCB names.
+static unsigned cpm_fcb_attr(uint32_t fcb)
+{
+    for(int i = 1; i < 12; i++)
+        if((memory[fcb + i] & 0x7F) == '?')
+            return 0; // wildcard: not a single file
+    char *p = dos_fcb_path(fcb);
+    unsigned bits = tdos_attr_get(p);
+    free(p);
+    return bits;
+}
+
+// Open file (C-fcn 15) with the CP/M-3 LRBC byte count at FCB+32.
+static unsigned cpm_open(uint32_t fcb)
+{
+    // Snapshot FCB+32 BEFORE calling the DOS open handler: dos.c zeroes
+    // FCB+32 (the "current record" field) during open, so we must capture
+    // the caller's 0xFF signal before it is overwritten.
+    unsigned want_lrbc = cpm_lrbc && (memory[fcb + 0x20] == 0xFF);
+    unsigned r = bdos_via_dos(0x0F);
+    // Per CP/M 3 / DOS Plus: FCB+32 (FCB+0x20) carries the last-record byte
+    // count (LRBC).  On open, the caller signals it wants the LRBC by
+    // pre-setting FCB+32 to 0xFF; we then replace it with the actual count.
+    // If FCB+32 was not 0xFF the program does not want LRBC, so leave it at 0.
+    // The LRBC does NOT go in S1 (FCB+13); that field drives the sequential
+    // block number and must remain 0 for normal I/O.
+    if(r != 0xFF && want_lrbc)
+    {
+        unsigned long sz = get32(fcb + 0x10);
+        memory[fcb + 0x20] = cpm_lrbc_encode(sz);
+    }
+    if(r != 0xFF)
+    {
+        // TurboDOS: "When a file is opened, its attributes are copied into the
+        // FCB."  Remember FIFOs and archived files for the sequential I/O path.
+        unsigned bits = cpm_fcb_attr(fcb);
+        tdos_attr_to_fcb(memory + fcb, bits);
+        tdos_file_opened(dos_fcb_file(fcb), bits);
+    }
+    return r;
+}
+
 static unsigned cpm_search(unsigned ah)
 {
     uint8_t fcb_name_save[11], fcb_drive_save = 0;
@@ -1050,6 +1172,11 @@ static unsigned cpm_search(unsigned ah)
         memcpy(cpm_ext_name + 1, memory + dta + 1, 11);
         if(dos_attr & 0x01)
             cpm_ext_name[9] |= 0x80; // host not writable -> CP/M read-only (t1')
+        {   // TurboDOS f1-f4, t2, t3 kept in a host extended attribute
+            char *p = dos_fcb_path(dta);
+            tdos_attr_to_fcb(cpm_ext_name, tdos_attr_get(p));
+            free(p);
+        }
         cpm_ext_left = blocks;
         cpm_ext_entry = 0;
         cpm_ext_records = records;
@@ -1373,9 +1500,11 @@ void intr_cpm_bdos(void)
     // regs so bdos_ret() doesn't clobber the caller's AX/BX/CX/DX.
     unsigned saved_ax = cpuGetAX(), saved_bx = cpuGetBX();
     unsigned saved_cx = cpuGetCX(), saved_dx = cpuGetDX();
-    int no_return = (func == 2) || (func == 9) ||
+    int no_return = (func == 2) || (func == 9) || (func == 4) || (func == 5) ||
+                    (func == 8) || (func == 111) || (func == 112) ||
                     (func == 6 && (dx & 0xFF) < 0xFD);
 
+    debug(debug_dos, "CP/M BDOS %u DX=%04x\n", func, dx);
     switch(func)
     {
     case 0:   // System Reset / program termination
@@ -1386,7 +1515,7 @@ void intr_cpm_bdos(void)
               // this; without it they ran off the end of their code into a
               // zero-filled NOP-sled that wrapped around and re-ran them forever.
         debug(debug_dos, "CP/M BDOS %u: program termination\n", func);
-        exit(0);
+        exit(0); // tdos_program_end() runs from atexit()
 
     // Output (2,9) and buffered input (10) delegate to emu2's INT 21h handlers
     // (output honors serial mode via dos_putchar).  Single-char input + status
@@ -1409,7 +1538,18 @@ void intr_cpm_bdos(void)
         default: bdos_ret(bdos_via_dos(0x06)); break;                      // output the char
         }
         break;
-    case 9: bdos_ret(bdos_via_dos(0x09)); break; // print $-terminated string
+    case 9: // print string ending in the C-fcn 110 delimiter ('$' by default)
+        if(cpm_str_delim == '$')
+            bdos_ret(bdos_via_dos(0x09));
+        else
+        {
+            uint32_t a = cpuGetAddrDS(dx);
+            unsigned n = 0;
+            while(n < 0xFFFF && memory[(a + n) & 0xFFFFF] != cpm_str_delim)
+                n++;
+            cpm_out_block(a, n, 0);
+        }
+        break;
     case 10: bdos_ret(bdos_via_dos(0x0A)); break; // read console buffer
     case 11: bdos_ret(cpm_con_status()); break;   // console status
 
@@ -1432,7 +1572,13 @@ void intr_cpm_bdos(void)
     // --- Disk / FCB functions ---------------------------------------------
     // CP/M-86 passes the FCB in DS:DX exactly like the DOS FCB calls (which
     // descend from CP/M), so each maps to the matching DOS INT 21h function.
-    case 13: bdos_ret(bdos_via_dos(0x0D)); break; // reset disk system
+    case 13: // Reset Disk System: per CP/M-86, also sets the DMA offset back to
+             // 0080h (segment unchanged).  Z-80 programs under TurboDOS TZ80
+             // rely on this to find their search results at DS:0080.
+        cpm_dma_off = 0x80;
+        cpm_set_dta();
+        bdos_ret(0);
+        break;
     case 14: // SELECT DISK
         if((cpuGetDX() & 0xFF) >= 16) { // Letter P: last supported letter
             bdos_ret(0xFF); 
@@ -1446,15 +1592,50 @@ void intr_cpm_bdos(void)
              // FCB+6 set - handled in case 30 below.  FCB+0x20 at close time is
              // the CR (current record) field from sequential I/O, NOT an LRBC
              // value, so we must not interpret it as one.
+        tdos_file_closed(dos_fcb_file(cpuGetAddrDS(dx)));
         bdos_ret(bdos_via_dos(0x10));
         break;
     case 17: bdos_ret(cpm_search(0x11)); break; // search for first (CP/M dir entry)
     case 18: bdos_ret(cpm_search(0x12)); break; // search for next
-    case 19: bdos_ret(bdos_via_dos(0x13)); break; // delete file
-    case 20: bdos_ret(bdos_seq(0x14)); break; // read sequential
-    case 21: bdos_ret(bdos_seq(0x15)); break; // write sequential
-    case 22: bdos_ret(bdos_via_dos(0x16)); break; // make file
-    case 23: bdos_ret(bdos_via_dos(0x17)); break; // rename file
+    case 19: // delete file: TurboDOS refuses to delete a FIFO (clear f1 first)
+        if(cpm_fcb_attr(cpuGetAddrDS(dx)) & TDOS_ATTR_FIFO)
+        {
+            bdos_ret(0xFF);
+            break;
+        }
+        bdos_ret(bdos_via_dos(0x13));
+        break;
+    case 20: // read sequential
+    case 21: // write sequential (FIFO files take the TurboDOS FIFO path)
+    {
+        unsigned r;
+        if(tdos_seq_io(dos_fcb_file(cpuGetAddrDS(dx)), func == 21,
+                       (uint32_t)cpm_dma_seg * 16 + cpm_dma_off, &r))
+            bdos_ret(r);
+        else
+            bdos_ret(bdos_seq(func == 20 ? 0x14 : 0x15));
+        break;
+    }
+    case 22: // make file: making an existing FIFO opens it instead
+        if(cpm_fcb_attr(cpuGetAddrDS(dx)) & TDOS_ATTR_FIFO)
+            bdos_ret(cpm_open(cpuGetAddrDS(dx)));
+        else
+            bdos_ret(bdos_via_dos(0x16));
+        break;
+    case 23: // rename file: clears the archived attribute (t3)
+    {
+        unsigned r = bdos_via_dos(0x17);
+        if(r == 0)
+        {
+            char *p = dos_fcb_path(cpuGetAddrDS(dx) + 16);
+            unsigned bits = tdos_attr_get(p);
+            if(bits & TDOS_ATTR_ARCH)
+                tdos_attr_set(p, bits & ~TDOS_ATTR_ARCH);
+            free(p);
+        }
+        bdos_ret(r);
+        break;
+    }
     case 33: // read random — CP/M-86 updates the sequential file position to the
     {        // record just read, so subsequent sequential I/O starts from there.
              // DOS fn=0x21 does not do this; apply the update manually on success.
@@ -1470,7 +1651,10 @@ void intr_cpm_bdos(void)
         bdos_ret(r);
     }
     break;
-    case 34: bdos_ret(bdos_via_dos(0x22)); break; // write random
+    case 34: // write random
+        tdos_file_written(dos_fcb_file(cpuGetAddrDS(dx)));
+        bdos_ret(bdos_via_dos(0x22));
+        break;
     case 35: bdos_ret(bdos_via_dos(0x23)); break; // compute file size
     case 36: bdos_ret(bdos_via_dos(0x24)); break; // set random record
 
@@ -1522,7 +1706,16 @@ void intr_cpm_bdos(void)
             }
         }
         int ro = memory[fcb + 9] & 0x80;
-        bdos_ret(dos_chmod_fcb(fcb, ro) ? 0 : 0xFF);
+        if(!dos_chmod_fcb(fcb, ro))
+        {
+            bdos_ret(0xFF);
+            break;
+        }
+        // TurboDOS f1-f4 (f1 = FIFO), t2 (global) and t3 (archived).
+        char *p = dos_fcb_path(fcb);
+        tdos_attr_set(p, tdos_attr_from_fcb(memory + fcb));
+        free(p);
+        bdos_ret(0);
         break;
     }
 
@@ -1598,28 +1791,7 @@ void intr_cpm_bdos(void)
         break;
     }
 
-    case 15: // open file (+ CP/M-3 LRBC byte count at FCB+32)
-    {
-        uint32_t fcb = cpuGetAddrDS(dx);
-        // Snapshot FCB+32 BEFORE calling the DOS open handler: dos.c zeroes
-        // FCB+32 (the "current record" field) during open, so we must capture
-        // the caller's 0xFF signal before it is overwritten.
-        unsigned want_lrbc = cpm_lrbc && (memory[fcb + 0x20] == 0xFF);
-        unsigned r = bdos_via_dos(0x0F);
-        // Per CP/M 3 / DOS Plus: FCB+32 (FCB+0x20) carries the last-record byte
-        // count (LRBC).  On open, the caller signals it wants the LRBC by
-        // pre-setting FCB+32 to 0xFF; we then replace it with the actual count.
-        // If FCB+32 was not 0xFF the program does not want LRBC, so leave it at 0.
-        // The LRBC does NOT go in S1 (FCB+13); that field drives the sequential
-        // block number and must remain 0 for normal I/O.
-        if(r != 0xFF && want_lrbc)
-        {
-            unsigned long sz = get32(fcb + 0x10);
-            memory[fcb + 0x20] = cpm_lrbc_encode(sz);
-        }
-        bdos_ret(r);
-        break;
-    }
+    case 15: bdos_ret(cpm_open(cpuGetAddrDS(dx))); break; // open file
 
     // --- CP/M-86 memory management ----------------------------------------
     // MCB at DS:DX: +0 segment, +2 length (paragraphs), +4 ext.  Return
@@ -1725,14 +1897,27 @@ void intr_cpm_bdos(void)
         break;
     }
 
-    case 104: // T_SET: accept the call but do not retro-set the clock.
+    case 104: // T_SET: set the emulated clock (an offset; the host clock is untouched)
+    {
+        uint32_t dat = cpuGetAddrDS(dx);
+        unsigned days = get16(dat);
+        unsigned hh = memory[dat + 2], mm = memory[dat + 3];
+        hh = (hh >> 4) * 10 + (hh & 15);
+        mm = (mm >> 4) * 10 + (mm & 15);
+        struct tm e = {.tm_year = 77, .tm_mon = 11, .tm_mday = 31}; // day 0
+        time_t local = timegm(&e) + (time_t)days * 86400 + hh * 3600 + mm * 60;
+        time_t now = time(0);
+        struct tm lt;
+        localtime_r(&now, &lt);
+        tdos_set_time(local - lt.tm_gmtoff);
         bdos_ret(0);
         break;
+    }
 
     case 155: // T_SECONDS: like T_GET but also stores BCD seconds at DAT+4.
     case 105: // T_GET: Get Date and Time -> fills DAT at DS:DX, AL = seconds (BCD)
     {
-        time_t now = time(0);
+        time_t now = tdos_now();
         struct tm *lt = localtime(&now);
         struct tm epoch = {.tm_year = 78, .tm_mon = 0, .tm_mday = 1, .tm_hour = 12};
         long days = (long)(difftime(now, mktime(&epoch)) / 86400) + 1;
@@ -1754,6 +1939,7 @@ void intr_cpm_bdos(void)
         break;
 
     case 47: // P_CHAIN: Chain To Program
+        tdos_program_end();
         if(!cpm_chain())
             exit(0);
         break;
@@ -1763,7 +1949,116 @@ void intr_cpm_bdos(void)
             bdos_ret(0xFF);
         break;
 
-     default:
+    // --- TurboDOS / MP/M C-functions (8086 Programmer's Guide, chapter 4) ---
+    case 3: // Raw Console Input (MP/M-86 compatible): no echo
+        bdos_ret(cpm_con_getc());
+        break;
+    case 4: // Raw Console Output
+        bdos_via_dos(0x02);
+        break;
+    case 5:   // List Output (DL)
+    case 112: // (List Block is below)
+        if(func == 5)
+        {
+            tdos_list_putc(dx & 0xFF);
+            break;
+        }
+        // fall through
+    case 111: // Print Block: CCB at DS:DX = {offset, segment, length}
+    {
+        uint32_t ccb = cpuGetAddrDS(dx);
+        uint32_t a = (uint32_t)get16(ccb + 2) * 16 + get16(ccb);
+        cpm_out_block(a, get16(ccb + 4), func == 112);
+        break;
+    }
+    case 7: // Get I/O Byte
+        bdos_ret(cpm_iobyte);
+        break;
+    case 8: // Set I/O Byte
+        cpm_iobyte = dx & 0xFF;
+        break;
+    case 28: // Write Protect Disk: accepted; host files stay writable.
+    case 37: // Reset Drive
+        bdos_ret(0);
+        break;
+    case 40: // Write Random with Zero Fill: same as C-fcn 34 under TurboDOS
+        tdos_file_written(dos_fcb_file(cpuGetAddrDS(dx)));
+        bdos_ret(bdos_via_dos(0x22));
+        break;
+    case 44: // Set Multi-Sector Count
+        cpm_multisec = dx & 0xFF;
+        bdos_ret(0);
+        break;
+    case 46: // Get Disk Free Space: 3-byte free-record count at the DMA address
+    {
+        unsigned blk, total, dirb, freeb;
+        uint32_t d = (uint32_t)cpm_dma_seg * 16 + cpm_dma_off;
+        if(cpm86_disk_info(dx & 0xFF, &blk, &total, &dirb, &freeb))
+        {
+            bdos_ret(0xFF);
+            break;
+        }
+        uint32_t recs = (uint32_t)freeb * (blk / 128);
+        memory[d] = recs & 0xFF;
+        memory[d + 1] = (recs >> 8) & 0xFF;
+        memory[d + 2] = (recs >> 16) & 0xFF;
+        bdos_ret(0);
+        break;
+    }
+    case 52: // Get DMA Address -> ES:BX
+        cpuSetES(cpm_dma_seg);
+        cpuSetBX(cpm_dma_off);
+        cpuSetAX(cpm_dma_off);
+        break;
+    case 107: // Return Serial Number: 6 bytes at DS:DX
+    {
+        uint16_t origin, unit;
+        uint32_t sn = cpuGetAddrDS(dx);
+        tdos_serial(&origin, &unit);
+        put16(sn, origin);
+        put16(sn + 2, unit);
+        put16(sn + 4, 0);
+        bdos_ret(0);
+        break;
+    }
+    case 108: // Get/Set Program Return Code
+        if(dx == 0xFFFF)
+            bdos_ret(cpm_retcode);
+        else
+        {
+            cpm_retcode = dx;
+            bdos_ret(0);
+        }
+        break;
+    case 110: // Get/Set Output Delimiter
+        if(dx == 0xFFFF)
+            bdos_ret(cpm_str_delim);
+        else
+        {
+            cpm_str_delim = dx & 0xFF;
+            bdos_ret(0);
+        }
+        break;
+    case 141: // P_DELAY: DX ticks
+        tdos_delay_ticks(dx);
+        bdos_ret(0);
+        break;
+    case 142: // P_DISPATCH: nothing else to run
+    case 160: // L_SETNUM: Set List device number
+        bdos_ret(0);
+        break;
+    case 153: // Get Console Number
+        bdos_ret(0);
+        break;
+    case 159: // Detach List Device (TurboDOS 1.43): same as T-fcn 28
+        tdos_list_end();
+        bdos_ret(0);
+        break;
+    case 161: // Conditional Attach List: always available
+        bdos_ret(0);
+        break;
+
+    default:
         debug(debug_dos, "CP/M BDOS %u: UNIMPLEMENTED (DX=%04x)\n", func, dx);
         bdos_ret(0xFF); // 0xFF = error / not found for most file funcs
         break;
