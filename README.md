@@ -1,13 +1,13 @@
-# emu2‑cpm86
+# emu2‑cpm86-TurboDOS 8086
 
-A simple text‑mode **x86**, **DOS**, and **CP/M‑86** emulator for
+A simple text‑mode **x86**, **DOS**, **CP/M‑86** and **TurbDOS 8086** emulator for
 UNIX‑like systems.
 
 ## Overview
 
 This is an 8088/8086/80186/80286 (*sans protected mode*) CPU emulator and
-a reimplementation of the Microsoft/IBM **MS‑DOS**/**PC‑DOS** and
-Digital Research **CP/M‑86** operating systems for the UNIX console.
+a reimplementation of the Microsoft/IBM **MS‑DOS**/**PC‑DOS**, Digital Research **CP/M‑86**,
+ and Software 2000's TurboDOS 8086, updated by Lodden Services, for the UNIX console.
 
 Most DOS and CP/M‑86 system calls and text‑mode video I/O is supported.
 
@@ -26,14 +26,18 @@ The [CP/M‑86&nbsp;cross‑development&nbsp;toolchain](https://github.com/tsupp
 [LZPACK](https://github.com/johnsonjh/lzpack), and [DPS8M&nbsp;CRC](https://gitlab.com/dps8m/crc)
 projects *extensively* "torture‑test" `emu2‑cpm86`.
 
-## Availability
+## Availability Original 
 
 * [https://gitlab.com/johnsonjh/emu2‑cpm86](https://gitlab.com/johnsonjh/emu2-cpm86)
 * [https://github.com/johnsonjh/emu2‑cpm86](https://github.com/johnsonjh/emu2-cpm86)
 
+## TurboDOS version
+
+* [https://github.com/TurboDOS/emu2-cpm86-TurboDOS]
+
 ## Using the emulator
 
-To run a CP/M‑86 `.CMD` program, or a DOS `.EXE` or `.COM` program, simply
+To run a CP/M‑86 or TurboDOS 8086 `.CMD` program, or a DOS `.EXE` or `.COM` program, simply
 load it with:
 
 ```
