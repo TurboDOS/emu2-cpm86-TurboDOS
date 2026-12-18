@@ -18,6 +18,7 @@ OBJS=\
  keyb.o\
  loader.o\
  main.o\
+ tdos86.o\
  timer.o\
  utils.o\
  video.o

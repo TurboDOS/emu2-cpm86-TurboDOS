@@ -481,6 +481,22 @@ int dos_truncate_fcb(int fcb_addr, unsigned long length)
     return 0;
 }
 
+// Host FILE behind an open FCB (via the handle emu2 keeps at FCB+0x18), or 0.
+// Used by the TurboDOS file-sharing T-functions (tdos86.c).
+FILE *dos_fcb_file(int fcb_addr)
+{
+    unsigned h = get16(fcb_addr + 0x18);
+    if(h < 5 || h >= max_handles)
+        return 0;
+    return handles[h];
+}
+
+// Host path of the file an FCB names (malloc'd; caller frees), or 0.
+char *dos_fcb_path(int fcb_addr)
+{
+    return fcb_host_path(fcb_addr);
+}
+
 // Host byte size of the (possibly closed) file an FCB names, or -1 if it is not
 // a regular file or cannot be resolved.  Used by the F_ATTRIB set-LRBC path,
 // which runs after the program has already closed the file.
