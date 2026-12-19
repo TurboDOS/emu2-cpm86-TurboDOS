@@ -1245,7 +1245,10 @@ static unsigned cpm_parse_fcb(unsigned dx)
     while(CPM_IN(i) == ' ' || CPM_IN(i) == '\t') // skip leading blanks
         i++;
     if(CPM_IN(i) == 0 || CPM_IN(i) == '\r') // nothing but blanks then end-of-line
+    {
+        cpuSetDX((uint16_t)(sptr + i));
         return 0;
+    }
 
     // Optional "d:" drive prefix.
     unsigned d = CPM_IN(i) & ~0x20u; // fold to upper case
@@ -1285,6 +1288,9 @@ static unsigned cpm_parse_fcb(unsigned dx)
     // Null/CR ends the whole line (return 0); any other delimiter separates this
     // spec from the next, so hand back its offset for the caller to step over.
     unsigned t = CPM_IN(i);
+    // TurboDOS also leaves DX at the character that ended the spec, end of
+    // line included: TZ80.CMD copies the Z80 command tail from there.
+    cpuSetDX((uint16_t)(sptr + i));
     if(t == 0 || t == '\r')
         return 0;
     return (uint16_t)(sptr + i);
