@@ -198,6 +198,7 @@ All in the TurboDOS GitHub organisation:
 | [tpcnet](https://github.com/TurboDOS/tpcnet) | DOS clients of tdfsd over a packet driver: TPCRDR (INT 2Fh redirector) and TURBOPC.DRV |
 | [emu2-cpm86-TurboDOS](https://github.com/TurboDOS/emu2-cpm86-TurboDOS) | CP/M-86 emulator with TurboDOS T-functions; runs TASM, TLINK, PACKAGE, and Z80 tools (M80, GEN) under TZ80.CMD |
 | [TurboDOS86](https://github.com/TurboDOS/TurboDOS86) | TurboDOS 8086 1.43 OS module sources (.A), verified against the shipped .O files |
+| [TurboDOS_Z80](https://github.com/TurboDOS/TurboDOS_Z80) | TurboDOS Z80 1.44 OS module sources (.MAC), verified against the shipped .REL files, and the Min-eZ (eZ80) drivers |
 
 How they depend on each other:
 
