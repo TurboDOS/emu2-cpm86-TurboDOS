@@ -34,6 +34,11 @@ obj/%.o: src/%.c | obj
 obj:
 	mkdir -p obj
 
+# The TurboDOS-Zig program EMU86: see emu86/README.md
+.PHONY: emu86
+emu86:
+	$(MAKE) -C emu86
+
 .PHONY: check test
 check test: emu2 tests/cpm86-reloc/run.sh tests/test_asm86_no_truncate.sh tests/test_cpu_level.sh tests/test_timer_clock.sh
 	env root="$(CURDIR)" EMU2="$$(pwd -P)"/emu2 sh tests/cpm86-reloc/run.sh
@@ -41,11 +46,13 @@ check test: emu2 tests/cpm86-reloc/run.sh tests/test_asm86_no_truncate.sh tests/
 	env root="$(CURDIR)" EMU2="$$(pwd -P)"/emu2 sh tests/test_cpu_level.sh
 	env root="$(CURDIR)" CC="$(CC)" CFLAGS="$(CFLAGS)" LDLIBS="$(LDLIBS)" \
 		sh tests/test_timer_clock.sh
+	$(MAKE) -C emu86 test
 
 .PHONY: clean distclean
 clean distclean:
 	rm -f .test.c .test.out $(OBJS:%=obj/%) emu2
 	test -d obj && rmdir obj || true
+	$(MAKE) -C emu86 clean
 
 .PHONY: install
 install: emu2

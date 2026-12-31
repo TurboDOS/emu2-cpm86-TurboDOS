@@ -6,6 +6,7 @@ core
 core-*
 /*.diff
 emu2
+/emu86/build/
 /*.EXE
 log.pvs
 obj/

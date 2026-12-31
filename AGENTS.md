@@ -115,6 +115,7 @@ shipped system does what the manuals describe.
 | `src/dos.c` | MS-DOS INT 21h |
 | `src/cpu.c`, `dis.c`, `dbg.c` | CPU core, disassembler, debug logging (`EMU2_DEBUG`) |
 | `src/main.c`, `loader.c` | options, program loading (.CMD, .EXE, .COM) |
+| `emu86/` | `EMU86`, the program that runs `.CMD` files on the TurboDOS-Zig kernel: `src/cpu.c` and its own loader and functions (`emu86/README.md`) |
 | `tests/` | `make test`: CP/M-86 relocation, CPU level, timer, ASM86 truncation |
 | `TURBODOS.md` | TurboDOS support, limits and `EMU2_TDOS_*` / `EMU2_CPM_LIST` variables |
 
@@ -123,9 +124,11 @@ shipped system does what the manuals describe.
 ```sh
 make            # GNUmakefile + platform.mk, C99, builds ./emu2
 make test       # all suites must pass; the ASM86 one SKIPs without asm86.cmd
+make emu86      # emu86/build/EMU86.X64
 ```
 
-Run `make test` after any change to `src/`. A new source file goes into
+Run `make test` after any change to `src/` or `emu86/`. A change to
+`src/cpu.c` also changes `EMU86`: run `tests/run_cmd.py` of TurboDOS-Zig too. A new source file goes into
 `OBJS` and the dependency list in GNUmakefile.
 
 The TurboDOS checks need the TurboDOS distribution, which is not in this

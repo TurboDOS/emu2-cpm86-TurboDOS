@@ -35,6 +35,9 @@ projects *extensively* "torture‑test" `emu2‑cpm86`.
 
 * [https://github.com/TurboDOS/emu2-cpm86-TurboDOS]
 
+This repository also builds `EMU86`, which runs `.CMD` programs on the
+TurboDOS‑Zig kernel: see [emu86/README.md](emu86/README.md).
+
 ## Using the emulator
 
 To run a CP/M‑86 or TurboDOS 8086 `.CMD` program, or a DOS `.EXE` or `.COM` program, simply

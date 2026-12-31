@@ -66,6 +66,13 @@ emu2 TZ80.CMD RS16 '*.O'
 * The emulator needs a terminal on standard input.  For scripted runs, use
   `script -qc "emu2 PROG.CMD ..." /dev/null`.
 
+## TurboDOS‑Zig
+
+`emu86/` builds `EMU86`, a program for the TurboDOS‑Zig kernel that runs
+`.CMD` programs there with the CPU emulation of this repository.  What this file
+says about calls, attributes and limits is about `emu2`; see
+[emu86/README.md](emu86/README.md) for `EMU86`.
+
 ## Environment variables
 
 | Variable | Description |
