@@ -71,6 +71,7 @@ static int read_groups(uint8_t *fcb, const struct group *g, int n,
                        const struct slot *slots)
 {
     unsigned used = 128;
+    int any = 0;
     for(int i = 0; i < n; i++)
     {
         uint32_t dst = PARA(slots[(g[i].type - 1) & 7].base);
@@ -79,13 +80,15 @@ static int read_groups(uint8_t *fcb, const struct group *g, int n,
             if(used == 128)
             {
                 unsigned al = read_record(fcb);
-                // TurboDOS runs a program whose file is too short.  Here its
-                // code has to be complete.
-                if(al == 1 && g[i].type != GROUP_CODE)
+                // TurboDOS runs a program whose file is shorter than its
+                // header says, as WordStar's WS.CMD is.  Here the file must
+                // have at least one record after the header.
+                if(al == 1 && any)
                     return 1;
                 if(al)
                     return 0;
                 used = 0;
+                any = 1;
             }
             if(dst + 16 > 0x100000)
                 return 0;
