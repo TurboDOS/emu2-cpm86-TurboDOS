@@ -248,6 +248,21 @@ static void test_8080_model(void)
     CHECK(cpuGetCS() == cpuGetDS());
 }
 
+// WordStar's WS.CMD has a code group that is longer than the file.
+static void test_short_file(void)
+{
+    // MOV DL,[0x82]; MOV CL,=2; INT 0xE0; XOR AX,AX; JMP AX
+    static const uint8_t code[] = {0x8A, 0x16, 0x82, 0,    0xB1, 2,
+                                   0xCD, 0xE0, 0x31, 0xC0, 0xFF, 0xE0};
+    new_file(4); // 0x18 paragraphs of 0x9FB
+    group(0, 1, 0x9FB, 0, 0xC6F, 0xFFF);
+    memcpy(file + 128 + 0x100, code, sizeof(code));
+    run(" s");
+    CHECK(!strcmp(out, "S"));
+    CHECK(get16(cpuGetDS() * 16) == 0xFFEF);
+    CHECK(memory[cpuGetDS() * 16 + 0x180] == 0);
+}
+
 static void test_bad_files(void)
 {
     new_file(0);
@@ -490,6 +505,7 @@ int main(void)
 {
     test_small_model();
     test_8080_model();
+    test_short_file();
     test_bad_files();
     test_fixups();
     test_files();
